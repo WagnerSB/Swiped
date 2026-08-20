@@ -1,0 +1,98 @@
+import { useState, useEffect } from "react";
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import Swiped from "./src/pages/Swiped";
+import Perfil from "./src/pages/Perfil";
+import SavedMovies from "./src/pages/SavedMovies";
+import Ajuda from "./src/pages/Ajuda";
+import TutorialOverlay from "./src/components/TutorialOverlay";
+import AuthNavigator from "./src/navigation/AuthNavigator";
+import { AuthProvider, useAuth } from "./src/context/AuthContext";
+
+import './global.css';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { View, ActivityIndicator } from "react-native";
+
+function AppContent() {
+  const { isAuthenticated, isLoading, user } = useAuth();
+  const [screen, setScreen] = useState<"home" | "perfil" | "salvos" | "ajuda">("home");
+
+  // Tutorial de primeiro acesso: mostra uma vez por usuário (guardado no
+  // dispositivo) assim que ele loga, e não incomoda mais depois disso —
+  // quem quiser rever, encontra a mesma explicação em Menu > Ajuda.
+  const [showTutorial, setShowTutorial] = useState(false);
+
+  useEffect(() => {
+    if (!isAuthenticated || !user) return;
+    let cancelled = false;
+    AsyncStorage.getItem(`@swiped:tutorial_seen:${user.id}`)
+      .then((seen) => {
+        if (!cancelled && !seen) setShowTutorial(true);
+      })
+      .catch(() => {
+        // Se der erro pra ler a flag, não é grave o suficiente pra travar
+        // o app nem pra forçar o tutorial — só segue sem mostrar.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isAuthenticated, user]);
+
+  function dismissTutorial() {
+    setShowTutorial(false);
+    if (user) {
+      AsyncStorage.setItem(`@swiped:tutorial_seen:${user.id}`, '1').catch(() => {});
+    }
+  }
+
+  if (isLoading) {
+    return (
+      <View style={{ flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: "#000" }}>
+        <ActivityIndicator color="#fff" size="large" />
+      </View>
+    );
+  }
+
+  if (!isAuthenticated) {
+    return <AuthNavigator />;
+  }
+
+  return (
+    <View style={{ flex: 1 }}>
+      <View
+        style={{
+          position: "absolute",
+          top: 0, left: 0, right: 0, bottom: 0,
+          opacity: screen === "home" ? 1 : 0,
+          zIndex: screen === "home" ? 1 : 0,
+        }}
+        pointerEvents={screen === "home" ? "auto" : "none"}
+      >
+        <Swiped navigate={setScreen} />
+      </View>
+
+      <View style={{ flex: 1, display: screen === "perfil" ? "flex" : "none" }}>
+        <Perfil goBack={() => setScreen("home")} focused={screen === "perfil"} />
+      </View>
+
+      <View style={{ flex: 1, display: screen === "salvos" ? "flex" : "none" }}>
+        <SavedMovies goBack={() => setScreen("home")} focused={screen === "salvos"} />
+      </View>
+
+      <View style={{ flex: 1, display: screen === "ajuda" ? "flex" : "none" }}>
+        <Ajuda goBack={() => setScreen("home")} />
+      </View>
+
+      {showTutorial && <TutorialOverlay onClose={dismissTutorial} />}
+    </View>
+  );
+}
+
+export default function App() {
+  return (
+    <SafeAreaProvider>
+      <AuthProvider>
+        <AppContent />
+      </AuthProvider>
+    </SafeAreaProvider>
+  );
+}
