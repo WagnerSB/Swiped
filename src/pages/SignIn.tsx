@@ -6,9 +6,10 @@ import { AuthBackground, AuthWordmark, AuthField, AuthButton, AuthFooter } from 
 
 interface SignInProps {
   onNavigateToSignUp: () => void;
+  onNavigateToForgotPassword: () => void;
 }
 
-export default function SignIn({ onNavigateToSignUp }: SignInProps) {
+export default function SignIn({ onNavigateToSignUp, onNavigateToForgotPassword }: SignInProps) {
   const { signIn } = useAuth();
   const [email, setEmail] = useState('');
   const [senha, setSenha] = useState('');
@@ -52,7 +53,7 @@ export default function SignIn({ onNavigateToSignUp }: SignInProps) {
             secureTextEntry
           />
 
-          <TouchableOpacity className="self-end -mt-1 mb-5">
+          <TouchableOpacity onPress={onNavigateToForgotPassword} className="self-end -mt-1 mb-5">
             <Text className="text-white/50 text-xs">Esqueceu a senha?</Text>
           </TouchableOpacity>
 

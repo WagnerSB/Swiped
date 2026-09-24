@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback } from "react";
 import { View, Text, Image, FlatList, TouchableOpacity, ActivityIndicator } from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
 import { BlurView } from "expo-blur";
 import { Heart, Trash2, ArrowLeft, Star } from "lucide-react-native";
 import PerfilActionButton from "@/components/PerfilActionButton";
@@ -164,7 +165,7 @@ export default function SavedMoviesScreen({ goBack, focused }: SavedMoviesProps)
   };
 
   return (
-    <View className="flex-1 bg-[#0f0f0f] pt-14 px-4">
+    <SafeAreaView className="flex-1 bg-[#0f0f0f] pt-4 px-4">
       {/* HEADER */}
       <View className="h-12 justify-center mb-4">
         <TouchableOpacity onPress={goBack} className="absolute left-0 z-10 p-2">
@@ -202,6 +203,6 @@ export default function SavedMoviesScreen({ goBack, focused }: SavedMoviesProps)
           contentContainerStyle={{ paddingBottom: 20 }}
         />
       )}
-    </View>
+    </SafeAreaView>
   );
 }

@@ -1,7 +1,8 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
-import { View, Text, TouchableOpacity, Image, ImageBackground, SafeAreaView, PanResponder, Animated, ActivityIndicator } from 'react-native';
+import { View, Text, TouchableOpacity, Image, ImageBackground, PanResponder, Animated, ActivityIndicator, BackHandler } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { X, Heart, Minus, Bookmark, Star } from 'lucide-react-native';
-import ActionButton from '../components/ActionButton';
+import ActionButton, { type ActionButtonHandle } from '../components/ActionButton';
 import Sidebar from '../components/Sidebar';
 import { useAuth } from '../context/AuthContext';
 import { recommendationsApi, historyApi, ApiError, tmdbPosterUrl, type RecommendedMovie, type SwipeAction } from '../services';
@@ -9,12 +10,20 @@ import { recommendationsApi, historyApi, ApiError, tmdbPosterUrl, type Recommend
 const SWIPE_THRESHOLD = 120;
 const TAP_THRESHOLD = 10;
 
-// Quantos filmes buscar por vez.
+// Quantas vezes buscar por vez.
 const PAGE_SIZE = 10;
+// As primeiras recomendações de cada usuário não vêm do hybrid — vêm de
+// popularidade, em duas fases, antes de passar pro motor personalizado
+// de verdade. É um "aquecimento": o hybrid particularmente precisa de
+// algum histórico de avaliação pra fazer sentido, e emendar direto nele
+// deixaria as primeiras telas mais fracas pra quem acabou de chegar.
+const PHASE_BASIC_POPULAR_LIMIT = 25; // 0–24: /recommendations/popular
+const PHASE_PERSONAL_POPULAR_LIMIT = 50; // 25–49: /recommendations/popular/users/{id}
+// 50+: /recommendations/hybrid/users/{id}
 // Dispara um pré-carregamento assim que a fila local cair pra esse
 // tamanho (ou menos) — mantém filmes prontos antes do usuário chegar
 // ao fim da lista.
-const PREFETCH_WHEN_REMAINING = 3;
+const PREFETCH_WHEN_REMAINING = 2;
 // Se a fila zerar e o backend voltar sem nenhum filme novo, tenta de
 // novo algumas vezes (com um intervalo curto) antes de desistir de
 // verdade — cobre casos passageiros, como o histórico de um swipe
@@ -22,11 +31,18 @@ const PREFETCH_WHEN_REMAINING = 3;
 const MAX_EMPTY_RETRIES = 4;
 const RETRY_DELAY_MS = 900;
 
+// Fallback visual só para quando poster_path vier null na resposta da API.
+const FALLBACK_POSTERS = [
+  require('../assets/movie-poster-1.jpg'),
+  require('../assets/movie-poster-2.jpg'),
+  require('../assets/movie-poster-3.jpg'),
+  require('../assets/movie-poster-4.jpg'),
+];
 
 function posterFor(movie: RecommendedMovie) {
   const url = tmdbPosterUrl(movie.poster_path, 'w500');
   if (url) return { uri: url };
-  return require('../assets/no-image-available.png');
+  return FALLBACK_POSTERS[Math.abs(movie.movieId) % FALLBACK_POSTERS.length];
 }
 
 const ACTION_BY_DIRECTION: Record<'left' | 'right' | 'up' | 'down', SwipeAction> = {
@@ -77,6 +93,45 @@ const Swiped = ({ navigate }) => {
   // do backend ter processado o histórico.
   const excludedIdsRef = useRef<Set<number>>(new Set());
 
+  // Uma ref por botão de avaliação, pra poder disparar o brilho (flash)
+  // de fora — usado em handleSwipe pra reagir também quando o swipe vem
+  // do arrasto do cartão, não só de tocar no botão.
+  const dislikeButtonRef = useRef<ActionButtonHandle>(null);
+  const likeButtonRef = useRef<ActionButtonHandle>(null);
+  const skipButtonRef = useRef<ActionButtonHandle>(null);
+  const saveButtonRef = useRef<ActionButtonHandle>(null);
+  const actionButtonRefs = {
+    left: dislikeButtonRef,
+    right: likeButtonRef,
+    down: skipButtonRef,
+    up: saveButtonRef,
+  } as const;
+
+  // Swipes que falharam mesmo depois do retry embutido no
+  // registerResilient (ex.: conexão caiu por completo por alguns
+  // segundos). Ficam aqui até serem confirmados no backend, e uma
+  // rodada em segundo plano tenta de novo periodicamente — sem isso,
+  // uma instabilidade de rede perde a avaliação pra sempre e sem
+  // nenhum aviso, mesmo com o excludedIdsRef já tendo "aceitado" o
+  // swipe do lado do cliente.
+  const pendingSwipesRef = useRef<{ movieId: number; action: SwipeAction }[]>([]);
+
+  const flushPendingSwipes = useCallback(() => {
+    if (!token || pendingSwipesRef.current.length === 0) return;
+    const batch = pendingSwipesRef.current;
+    pendingSwipesRef.current = [];
+    batch.forEach(({ movieId, action }) => {
+      historyApi.registerResilient(token, movieId, action).catch(() => {
+        pendingSwipesRef.current.push({ movieId, action });
+      });
+    });
+  }, [token]);
+
+  useEffect(() => {
+    const interval = setInterval(flushPendingSwipes, 8000);
+    return () => clearInterval(interval);
+  }, [flushPendingSwipes]);
+
   // Só um fetch de pré-carregamento por vez.
   const fetchingRef = useRef(false);
   // Quantas vezes seguidas a busca voltou sem nenhum filme novo com a
@@ -84,12 +139,75 @@ const Swiped = ({ navigate }) => {
   const emptyStreakRef = useRef(0);
   const retryTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  // Quantas recomendações esse usuário já recebeu, no total — é o que
+  // decide em qual fase ele está (ver PHASE_*_LIMIT acima). Inicializado
+  // a partir do tamanho do histórico em loadInitial, então continua de
+  // onde parou entre sessões, sem precisar guardar nada à parte.
+  const servedRef = useRef(0);
+
   const clearPendingRetry = () => {
     if (retryTimeoutRef.current) {
       clearTimeout(retryTimeoutRef.current);
       retryTimeoutRef.current = null;
     }
   };
+
+  // Busca `count` recomendações respeitando a fase atual do usuário —
+  // pode misturar duas fontes numa única chamada quando o pedido cruza
+  // a fronteira de uma fase (ex.: usuário em 22 de 25 pedindo 10: 3 vêm
+  // de popularidade básica, 7 já vêm de popularidade personalizada).
+  // Retorna o pool bruto, sem filtrar exclusões — quem chama decide isso.
+  const fetchRecommendationPool = useCallback(
+    async (count: number): Promise<RecommendedMovie[]> => {
+      if (!token || !user) return [];
+      const pool: RecommendedMovie[] = [];
+      let remaining = count;
+
+      while (remaining > 0) {
+        const served = servedRef.current;
+        let capacity: number;
+        let source: 'popular_basic' | 'popular_user' | 'hybrid';
+
+        if (served < PHASE_BASIC_POPULAR_LIMIT) {
+          source = 'popular_basic';
+          capacity = PHASE_BASIC_POPULAR_LIMIT - served;
+        } else if (served < PHASE_PERSONAL_POPULAR_LIMIT) {
+          source = 'popular_user';
+          capacity = PHASE_PERSONAL_POPULAR_LIMIT - served;
+        } else {
+          source = 'hybrid';
+          capacity = remaining;
+        }
+
+        const take = Math.min(remaining, capacity);
+
+        try {
+          let batch: RecommendedMovie[] = [];
+          if (source === 'popular_basic') {
+            const res = await recommendationsApi.popular({ top_n: take });
+            batch = res.recommendations ?? [];
+          } else if (source === 'popular_user') {
+            const res = await recommendationsApi.popularForUser(token, user.id, { top_n: take });
+            batch = res.recommendations ?? [];
+          } else {
+            const res = await recommendationsApi.hybridForUser(token, user.id, { top_n: take });
+            batch = res.recommendations ?? [];
+          }
+          pool.push(...batch);
+        } catch {
+          // Uma fase específica falhando não pode travar as outras — só
+          // essa fatia fica vazia, e a fase avança do mesmo jeito (senão
+          // um endpoint fora do ar prende o usuário nessa fase pra sempre).
+        }
+
+        servedRef.current += take;
+        remaining -= take;
+      }
+
+      return pool;
+    },
+    [token, user]
+  );
 
   const loadInitial = useCallback(async () => {
     if (!token || !user) return;
@@ -100,16 +218,18 @@ const Swiped = ({ navigate }) => {
     setErrorMsg(null);
     setExhausted(false);
     try {
-      // Recarrega o histórico do zero a cada load — garante que a
-      // exclusão local bate com a verdade do backend nesse instante, em
-      // vez de confiar num cache que pode ter ficado velho.
-      const [history, res] = await Promise.all([
-        historyApi.list(token, { limit: 200 }),
-        recommendationsApi.hybridForUser(token, user.id, { top_n: PAGE_SIZE }),
-      ]);
+      // Aqui não dá pra buscar histórico e recomendações em paralelo como
+      // antes — servedRef precisa do tamanho do histórico ANTES de decidir
+      // de qual fase (popularidade básica / personalizada / hybrid) puxar
+      // o primeiro lote.
+      const history = await historyApi.list(token, { limit: 200 });
       if (!mountedRef.current) return;
       excludedIdsRef.current = new Set(history.map((h) => h.movieId));
-      const fresh = (res.recommendations ?? []).filter((m) => !excludedIdsRef.current.has(m.movieId));
+      servedRef.current = history.length;
+
+      const pool = await fetchRecommendationPool(PAGE_SIZE);
+      if (!mountedRef.current) return;
+      const fresh = pool.filter((m) => !excludedIdsRef.current.has(m.movieId));
       setQueue(fresh);
       setShowSinopse(false);
       setStatus('ready');
@@ -118,7 +238,7 @@ const Swiped = ({ navigate }) => {
       setErrorMsg(err instanceof ApiError ? err.message : 'Não foi possível carregar recomendações.');
       setStatus('error');
     }
-  }, [token, user]);
+  }, [token, user, fetchRecommendationPool]);
 
   useEffect(() => {
     loadInitial();
@@ -139,18 +259,17 @@ const Swiped = ({ navigate }) => {
     const stillEmpty = () => queueRef.current.length === 0;
 
     try {
-      const res = await recommendationsApi.hybridForUser(token, user.id, { top_n: PAGE_SIZE });
+      const res = await fetchRecommendationPool(PAGE_SIZE);
       if (!mountedRef.current) return;
 
       // exclusão calculada AGORA, com o estado mais atual possível —
       // não com o que a fila tinha quando o fetch começou.
       const excludeNow = () => new Set([...excludedIdsRef.current, ...queueRef.current.map((m) => m.movieId)]);
-      let fresh = (res.recommendations ?? []).filter((m) => !excludeNow().has(m.movieId));
+      let fresh = res.filter((m) => !excludeNow().has(m.movieId));
 
-      // Se o hybrid não trouxe nada de novo e já não é a primeira
-      // tentativa, tenta o ranking de popularidade como reforço antes
-      // de desistir — pode ser só o hybrid que ficou sem candidato novo
-      // pra esse usuário no momento, não que acabaram os filmes.
+      // Se nada de novo veio e já não é a primeira tentativa, tenta o
+      // ranking de popularidade básica como reforço de emergência antes
+      // de desistir — não conta pra fase (servedRef), é só um resgate.
       if (fresh.length === 0 && emptyStreakRef.current >= 1) {
         const fallback = await recommendationsApi.popular({ top_n: PAGE_SIZE });
         if (!mountedRef.current) return;
@@ -197,9 +316,7 @@ const Swiped = ({ navigate }) => {
     } finally {
       fetchingRef.current = false;
     }
-  }, [token, user]);
-
-  // Permite que o retry agendado via setTimeout sempre chame a versão
+  }, [token, user, fetchRecommendationPool]);
   // mais recente de fetchMore, sem depender de closure velha.
   const fetchMoreRef = useRef(fetchMore);
   fetchMoreRef.current = fetchMore;
@@ -224,14 +341,22 @@ const Swiped = ({ navigate }) => {
     if (!movie) return;
     const action = ACTION_BY_DIRECTION[direction];
 
+    // Brilha o botão correspondente àquela direção — inclusive quando o
+    // swipe veio do arrasto do cartão, não de um toque no botão, que é
+    // exatamente o caso em que faltava algum feedback visual de qual
+    // avaliação foi registrada.
+    actionButtonRefs[direction].current?.flash();
+
     // Exclui na hora, sem esperar o POST /history terminar — evita que
     // um pré-carregamento disparado logo em seguida traga esse mesmo
     // filme de volta antes do histórico do backend estar atualizado.
     excludedIdsRef.current.add(movie.movieId);
     if (token) {
-      historyApi.register(token, movie.movieId, action).catch(() => {
-        // Silencioso de propósito: não bloqueia a experiência de swipe
-        // por causa de uma falha de rede pontual.
+      // registerResilient já tenta de novo algumas vezes sozinho; se
+      // mesmo assim falhar (rede caiu de vez), cai na fila de retry em
+      // segundo plano em vez de simplesmente desaparecer.
+      historyApi.registerResilient(token, movie.movieId, action).catch(() => {
+        pendingSwipesRef.current.push({ movieId: movie.movieId, action });
       });
     }
 
@@ -299,6 +424,22 @@ const Swiped = ({ navigate }) => {
       useNativeDriver: true,
     }).start(() => setMenuOpen(false));
   };
+
+  // Botão/gesto de voltar do Android com o menu lateral aberto: fecha só
+  // o menu, em vez de cair pro handler do App.tsx (que levaria pra home
+  // ou, na home, sairia do app). Como o Swiped fica sempre montado
+  // (App.tsx só troca opacity/display entre telas, não desmonta), esse
+  // listener está sempre ativo — só intercepta de verdade quando o menu
+  // está aberto; caso contrário devolve false e deixa o handler do
+  // App.tsx (registrado antes, portanto chamado depois) decidir.
+  useEffect(() => {
+    if (!menuOpen) return;
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      closeMenu();
+      return true;
+    });
+    return () => subscription.remove();
+  }, [menuOpen]);
 
   const translateX = sidebarAnim.interpolate({
     inputRange: [0, 1],
@@ -496,8 +637,9 @@ const Swiped = ({ navigate }) => {
           )}
         </View>
 
-        <View className="flex-row items-center justify-center gap-6 pb-12 pt-4">
+        <View className="flex-row items-center justify-center gap-6 pb-6 pt-4">
           <ActionButton
+            ref={dislikeButtonRef}
             label="Não gostei"
             onPress={() => handleSwipe('left')}
             color="#ef4444"
@@ -505,6 +647,7 @@ const Swiped = ({ navigate }) => {
           />
 
           <ActionButton
+            ref={likeButtonRef}
             label="Gostei"
             onPress={() => handleSwipe('right')}
             color="#22c55e"
@@ -512,6 +655,7 @@ const Swiped = ({ navigate }) => {
           />
 
           <ActionButton
+            ref={skipButtonRef}
             label="Não interessado"
             onPress={() => handleSwipe('down')}
             color="#9ca3af"
@@ -519,6 +663,7 @@ const Swiped = ({ navigate }) => {
           />
 
           <ActionButton
+            ref={saveButtonRef}
             label="Salvar"
             onPress={() => handleSwipe('up')}
             color="#a855f7"

@@ -45,10 +45,43 @@ export interface HistorySaved {
 }
 
 
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
 export const historyApi = {
   /** POST /history — registra/atualiza o swipe (upsert por usuário+filme). */
   register: (token: string, movieId: number, action: SwipeAction) =>
     request<HistoryItem>('/history', { method: 'POST', token, body: { movieId, action } }),
+
+  /**
+   * Mesmo POST /history, mas resiliente a falhas de rede pontuais (ex.:
+   * conexão instável, dev tunnel derrubando sob rajada de requisições).
+   * Tenta de novo com backoff antes de desistir de verdade — sem isso,
+   * um "fire-and-forget" com catch silencioso perde avaliações sem
+   * nenhum aviso, tanto pro usuário quanto pro backend.
+   */
+  registerResilient: async (
+    token: string,
+    movieId: number,
+    action: SwipeAction,
+    { retries = 3, baseDelayMs = 400 }: { retries?: number; baseDelayMs?: number } = {}
+  ): Promise<void> => {
+    for (let attempt = 0; attempt <= retries; attempt++) {
+      try {
+        await request<HistoryItem>('/history', { method: 'POST', token, body: { movieId, action } });
+        return;
+      } catch (err) {
+        const isLastAttempt = attempt === retries;
+        if (isLastAttempt) {
+          console.warn(
+            `[history] falhou ao registrar swipe (movieId=${movieId}, action=${action}) depois de ${retries + 1} tentativas:`,
+            err
+          );
+          throw err;
+        }
+        await sleep(baseDelayMs * 2 ** attempt);
+      }
+    }
+  },
 
   /** GET /history — histórico do usuário, filtro opcional por ação. */
   list: (token: string, params?: { action?: SwipeAction; skip?: number; limit?: number }) =>

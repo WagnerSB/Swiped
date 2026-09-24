@@ -1,5 +1,6 @@
 import React from "react";
 import { View, Text, TouchableWithoutFeedback, TouchableOpacity, Alert } from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
 import { User, Clapperboard, HelpCircle, LogOut } from "lucide-react-native";
 import { useAuth } from "../context/AuthContext";
 
@@ -33,7 +34,7 @@ export default function Sidebar({ onClose, navigate }) {
             </TouchableWithoutFeedback>
 
             {/* Sidebar */}
-            <View className="w-72 bg-white p-6" style={{ flex: 1 }}>
+            <SafeAreaView className="w-72 bg-white p-6" style={{ flex: 1 }}>
                 <Text className="text-2xl text-center font-bold mt-8 mb-10" onPress={onClose}>
                     Menu
                 </Text>
@@ -84,13 +85,13 @@ export default function Sidebar({ onClose, navigate }) {
                 {/* Botão de logout */}
                 <TouchableOpacity
                     onPress={handleSignOut}
-                    className="flex-row items-center py-4"
+                    className="flex-row items-center pt-4 pb-0"
                     style={{ borderTopWidth: 1, borderTopColor: '#f0f0f0' }}
                 >
                     <LogOut size={22} color="#ef4444" />
                     <Text className="text-xl ml-3" style={{ color: '#ef4444' }}>Sair</Text>
                 </TouchableOpacity>
-            </View>
+            </SafeAreaView>
 
         </View>
     );

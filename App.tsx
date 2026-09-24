@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { View, ActivityIndicator, BackHandler } from "react-native";
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Swiped from "./src/pages/Swiped";
 import Perfil from "./src/pages/Perfil";
@@ -10,7 +11,6 @@ import { AuthProvider, useAuth } from "./src/context/AuthContext";
 
 import './global.css';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-import { View, ActivityIndicator } from "react-native";
 
 function AppContent() {
   const { isAuthenticated, isLoading, user } = useAuth();
@@ -43,6 +43,30 @@ function AppContent() {
       AsyncStorage.setItem(`@swiped:tutorial_seen:${user.id}`, '1').catch(() => {});
     }
   }
+
+  // Botão/gesto de voltar do Android: sem isso, como essa navegação é
+  // toda feita à mão (sem React Navigation), o Android não tem nenhuma
+  // pilha de telas pra voltar — o comportamento padrão é sair do app
+  // direto, de qualquer tela. Aqui a gente intercepta: se não estiver
+  // na home, "voltar" leva pra home em vez de fechar o app; só sai de
+  // verdade quando já está na home (que é o comportamento esperado).
+  useEffect(() => {
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (showTutorial) {
+        // Com o tutorial de primeiro acesso aberto, volta fecha o
+        // tutorial em vez de fechar o app.
+        dismissTutorial();
+        return true;
+      }
+      if (screen !== 'home') {
+        setScreen('home');
+        return true; // tratado — não deixa o Android sair do app
+      }
+      return false; // já na home: comportamento padrão (sai do app)
+    });
+
+    return () => subscription.remove();
+  }, [screen, showTutorial]);
 
   if (isLoading) {
     return (

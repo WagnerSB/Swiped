@@ -47,6 +47,13 @@ export const recommendationsApi = {
   popular: (params?: { top_n?: number }) =>
     request<PopularRecommendationResponse>('/recommendations/popular', { params }),
 
+  /** GET /recommendations/popular/users/{userId} — ranking de popularidade ajustado ao usuário (sem ser o hybrid completo). */
+  popularForUser: (token: string, userId: string, params?: { top_n?: number }) =>
+    request<PopularRecommendationResponse>(`/recommendations/popular/users/${userId}`, {
+      token,
+      params,
+    }),
+
   /** GET /recommendations/content/movies/{movieId}/similar — "parecidos com X". */
   similarTo: (movieId: number, params?: { top_n?: number }) =>
     request<PopularRecommendationResponse>(`/recommendations/content/movies/${movieId}/similar`, {
