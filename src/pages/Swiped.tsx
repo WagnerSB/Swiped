@@ -32,17 +32,12 @@ const MAX_EMPTY_RETRIES = 4;
 const RETRY_DELAY_MS = 900;
 
 // Fallback visual só para quando poster_path vier null na resposta da API.
-const FALLBACK_POSTERS = [
-  require('../assets/movie-poster-1.jpg'),
-  require('../assets/movie-poster-2.jpg'),
-  require('../assets/movie-poster-3.jpg'),
-  require('../assets/movie-poster-4.jpg'),
-];
+const NO_IMAGE_POSTER = require('../assets/no-image-available.png');
 
 function posterFor(movie: RecommendedMovie) {
   const url = tmdbPosterUrl(movie.poster_path, 'w500');
   if (url) return { uri: url };
-  return FALLBACK_POSTERS[Math.abs(movie.movieId) % FALLBACK_POSTERS.length];
+  return NO_IMAGE_POSTER;
 }
 
 const ACTION_BY_DIRECTION: Record<'left' | 'right' | 'up' | 'down', SwipeAction> = {
@@ -461,7 +456,7 @@ const Swiped = ({ navigate }) => {
   };
 
   const Header = () => (
-    <View className="flex-row items-center justify-between w-full pt-14 pb-4">
+    <View className="flex-row items-center justify-between w-full pt-2 pb-4">
       <View className="w-8" />
       <Text className="text-3xl font-semibold tracking-wide text-white">Swiped</Text>
       <TouchableOpacity
@@ -579,7 +574,7 @@ const Swiped = ({ navigate }) => {
       <View className="absolute inset-0 bg-black/40" />
       {renderMenu()}
 
-      <View className="relative flex flex-col items-center w-full max-w-md mx-auto h-screen px-4">
+      <View className="relative flex flex-col items-center w-full max-w-md mx-auto flex-1 px-4">
         <Header />
 
         <View className="relative flex-1 w-full items-center justify-center">
