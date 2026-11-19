@@ -101,7 +101,7 @@ export default function SavedMoviesScreen({ goBack, focused }: SavedMoviesProps)
       <BlurView
         intensity={40}
         tint="dark"
-        className="rounded-2xl p-3 mb-4 overflow-hidden border border-white/10"
+        className="rounded-2xl p-3 mb-5 overflow-hidden border border-white/10"
       >
         <View className="flex-row">
           <Image
@@ -137,7 +137,7 @@ export default function SavedMoviesScreen({ goBack, focused }: SavedMoviesProps)
           </View>
         </View>
 
-        <View className="flex-row mt-5 gap-3">
+        <View className="flex-row mt-5 mb-3 gap-3">
           <View className="flex-1">
             <PerfilActionButton
               onPress={() => handleLike(item.movieId)}
