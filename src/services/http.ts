@@ -39,7 +39,10 @@ function buildUrl(path: string, params?: RequestOptions['params']): string {
 export async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const { method = 'GET', body, token, params } = options;
 
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    'ngrok-skip-browser-warning': 'true',
+  };
   if (token) headers.Authorization = `Bearer ${token}`;
 
   let response: Response;

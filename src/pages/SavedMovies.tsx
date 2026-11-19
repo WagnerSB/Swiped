@@ -137,7 +137,7 @@ export default function SavedMoviesScreen({ goBack, focused }: SavedMoviesProps)
           </View>
         </View>
 
-        <View className="flex-row mt-5 mb-3 gap-3">
+        <View className="flex-row mt-3 mb-5 gap-3">
           <View className="flex-1">
             <PerfilActionButton
               onPress={() => handleLike(item.movieId)}
