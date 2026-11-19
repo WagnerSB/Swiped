@@ -8,6 +8,7 @@ import Ajuda from "./src/pages/Ajuda";
 import TutorialOverlay from "./src/components/TutorialOverlay";
 import AuthNavigator from "./src/navigation/AuthNavigator";
 import { AuthProvider, useAuth } from "./src/context/AuthContext";
+import { registerServiceWorker } from "./src/lib/pwa";
 
 import './global.css';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -112,6 +113,12 @@ function AppContent() {
 }
 
 export default function App() {
+  // No build web (PWA), ativa o service worker de cache offline depois que a
+  // página carrega. Em nativo e no modo de desenvolvimento isso não faz nada.
+  useEffect(() => {
+    registerServiceWorker();
+  }, []);
+
   return (
     <SafeAreaProvider>
       <AuthProvider>
