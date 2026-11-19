@@ -70,7 +70,7 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
         ? detail
         : Array.isArray(detail)
           ? detail.map((d: any) => d.msg ?? JSON.stringify(d)).join(' ')
-          : `Erro ${response.status} ao comunicar com o servidor.`;
+          : `Erro ao comunicar com o servidor.`;
     throw new ApiError(message, response.status);
   }
 
