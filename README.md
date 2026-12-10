@@ -16,7 +16,7 @@ Backend, API e modelo de recomendação, em [WagnerSB/SwipedBackend](https://git
 <tr>
 <td><img src="docs/screenshots/Tela_inicial.jpg" width="270" alt="Tela inicial do Swiped com o cartão de Harry Potter e as Relíquias da Morte, Parte 2"></td>
 <td><img src="docs/screenshots/Tela_sinopse.jpg" width="270" alt="Sinopse aberta sobre o cartão do filme"></td>
-<td><img src="docs/screenshots/Filmes_salvos.jpg" width="270" alt="Lista de filmes salvos, com Ex Machina, Duna e Blade Runner 2049"></td>
+<td><img src="docs/screenshots/Tela_filmes_salvos.jpg" width="270" alt="Lista de filmes salvos, com Ex Machina, Duna e Blade Runner 2049"></td>
 </tr>
 <tr>
 <td>Tela inicial, com o cartão do filme e os quatro botões de avaliação</td>
